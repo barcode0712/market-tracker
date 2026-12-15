@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""台美股指數與美元匯率追蹤後端。只用 Python 3.8+ 標準函式庫,不需安裝套件。
+執行:python server.py   然後開 http://localhost:8000
+資料來源:Yahoo Finance 非官方 chart 端點(個人使用,可能延遲且無保證)。
+"""
+import json, os, re, time, threading, urllib.request, urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PORT = int(os.environ.get("PORT", 8000))   # 雲端平台會用環境變數 PORT 指定連接埠,本機預設 8000
+CACHE_SECONDS = 10          # 同一標的 10 秒內不重複向上游查詢
+ROOT = Path(__file__).parent
+DEFAULTS = ["TWD=X", "^TWII", "^TWOII", "^GSPC", "^IXIC", "^DJI"]
+NAMES = {
+    "TWD=X": "美元／新台幣 USD/TWD", "^TWII": "台灣加權指數", "^TWOII": "櫃買指數",
+    "^GSPC": "標普 500", "^IXIC": "那斯達克綜合", "^DJI": "道瓊工業", "^SOX": "費城半導體",
+}
+SYMBOL_RE = re.compile(r"^[\^A-Za-z0-9.=\-]{1,15}$")   # 白名單,避免亂塞網址
+_cache, _lock = {}, threading.Lock()
+
+def fetch_one(sym):
+    now = time.time()
+    with _lock:
+        hit = _cache.get(sym)
+        if hit and now - hit[0] < CACHE_SECONDS:
+            return hit[1]
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/"
+           + urllib.parse.quote(sym, safe="") + "?interval=5m&range=1d")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            res = json.load(r)["chart"]["result"][0]
+        m = res["meta"]
+        price, prev = m.get("regularMarketPrice"), m.get("chartPreviousClose")
+        closes = [c for c in res["indicators"]["quote"][0].get("close", []) if c is not None]
+        out = {
+            "symbol": sym, "name": NAMES.get(sym) or m.get("shortName") or sym,
+            "price": price, "prevClose": prev,
+            "change": price - prev if price is not None and prev else None,
+            "pct": (price - prev) / prev * 100 if price is not None and prev else None,
+            "time": m.get("regularMarketTime"), "currency": m.get("currency"),
+            "spark": closes[-80:],
+        }
+    except Exception as e:
+        out = {"symbol": sym, "name": NAMES.get(sym, sym), "error": str(e)[:120]}
+        if hit: return hit[1]          # 失敗時沿用舊資料
+    with _lock:
+        _cache[sym] = (now, out)
+    return out
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        if u.path == "/api/quotes":
+            q = urllib.parse.parse_qs(u.query).get("symbols", [""])[0]
+            syms = [s for s in (x.strip() for x in q.split(",")) if SYMBOL_RE.match(s)][:30] or DEFAULTS
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                data = list(ex.map(fetch_one, syms))
+            self._send(200, json.dumps({"quotes": data, "server_time": int(time.time())}).encode(), "application/json")
+        elif u.path == "/healthz":
+            self._send(200, b"ok", "text/plain")
+        elif u.path in ("/", "/index.html"):
+            self._send(200, (ROOT / "index.html").read_bytes(), "text/html; charset=utf-8")
+        else:
+            self._send(404, b"not found", "text/plain")
+
+    def log_message(self, *a): pass
+
+if __name__ == "__main__":
+    print(f"✅ 已啟動:http://localhost:{PORT}  (Ctrl+C 結束)")
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
