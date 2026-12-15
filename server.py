@@ -11,6 +11,14 @@ from pathlib import Path
 PORT = int(os.environ.get("PORT", 8000))   # 雲端平台會用環境變數 PORT 指定連接埠,本機預設 8000
 CACHE_SECONDS = 10          # 同一標的 10 秒內不重複向上游查詢
 ROOT = Path(__file__).parent
+STATIC = {  # 白名單:只提供這些檔案
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+}
 DEFAULTS = ["TWD=X", "^TWII", "^TWOII", "^GSPC", "^IXIC", "^DJI"]
 NAMES = {
     "TWD=X": "美元／新台幣 USD/TWD", "^TWII": "台灣加權指數", "^TWOII": "櫃買指數",
@@ -66,6 +74,9 @@ class Handler(BaseHTTPRequestHandler):
             with ThreadPoolExecutor(max_workers=8) as ex:
                 data = list(ex.map(fetch_one, syms))
             self._send(200, json.dumps({"quotes": data, "server_time": int(time.time())}).encode(), "application/json")
+        elif u.path in STATIC:
+            f, ct = STATIC[u.path]
+            self._send(200, (ROOT / f).read_bytes(), ct)
         elif u.path == "/healthz":
             self._send(200, b"ok", "text/plain")
         elif u.path in ("/", "/index.html"):

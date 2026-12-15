@@ -1,0 +1,16 @@
+{
+  "name": "台美股與美元匯率追蹤",
+  "short_name": "行情追蹤",
+  "description": "台股、美股指數與美元匯率即時追蹤",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f1318",
+  "theme_color": "#181e26",
+  "lang": "zh-Hant",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

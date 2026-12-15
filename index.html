@@ -3,12 +3,20 @@
 <head>
 <meta charset="utf-8">
 <title>台美股與美元匯率即時追蹤</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#181e26">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="行情追蹤">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--text:#1b1f24;--sub:#6b7280;--line:#e5e7eb;--up:#d92d20;--down:#12875a;--accent:#2563eb;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1318;--card:#181e26;--text:#e8ebf0;--sub:#98a2b3;--line:#2a323d;--up:#ff6b5e;--down:#3ccf91;--accent:#6ea0ff}}
 body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif}
-main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
+main{max-width:980px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top,0px)) 16px calc(40px + env(safe-area-inset-bottom,0px))}
 header{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center}
 h1{font-size:20px;margin:0}.sub{color:var(--sub);font-size:13px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:14px}
@@ -36,7 +44,7 @@ button.p{background:var(--accent);border-color:var(--accent);color:#fff;cursor:p
 </main>
 <script>
 const BASE=["TWD=X","^TWII","^TWOII","^GSPC","^IXIC","^DJI"];
-const SK="mkt-custom-v1";
+const SK="mkt-custom-v1",QK="mkt-quotes-v1";
 let custom=[];try{custom=JSON.parse(localStorage.getItem(SK)||"[]")}catch(e){}
 let timer=null;
 const $=id=>document.getElementById(id);
@@ -79,12 +87,25 @@ async function load(){
   try{
     const r=await fetch("/api/quotes?symbols="+encodeURIComponent(syms.join(",")));
     const d=await r.json();
-    const g=$("grid");g.textContent="";
-    d.quotes.forEach(q=>g.append(card(q,q.symbol==="TWD=X")));
+    try{localStorage.setItem(QK,JSON.stringify({d,at:Date.now()}))}catch(e){}
+    draw(d);
     $("upd").textContent="最後更新 "+new Date().toLocaleTimeString("zh-TW",{hour12:false});
     $("err").textContent="";
-  }catch(e){$("err").textContent="連不到後端,請確認 server.py 正在執行。"}
+  }catch(e){
+    $("err").textContent="目前離線或連不到後端,顯示的是上次的資料。";
+  }
 }
+function draw(d){
+  {
+    const g=$("grid");g.textContent="";
+    d.quotes.forEach(q=>g.append(card(q,q.symbol==="TWD=X")));
+  }
+}
+(function showCached(){
+  try{const c=JSON.parse(localStorage.getItem(QK)||"null");
+    if(c){draw(c.d);$("upd").textContent="上次資料 "+new Date(c.at).toLocaleString("zh-TW",{hour12:false})+"(更新中…)"}}catch(e){}
+})();
+if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 function schedule(){clearInterval(timer);timer=setInterval(load,Number($("iv").value))}
 $("iv").onchange=schedule;
 $("f").onsubmit=e=>{
