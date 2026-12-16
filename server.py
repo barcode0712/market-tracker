@@ -19,10 +19,10 @@ STATIC = {  # 白名單:只提供這些檔案
     "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
-DEFAULTS = ["TWD=X", "^TWII", "^TWOII", "^GSPC", "^IXIC", "^DJI"]
+DEFAULTS = ["TWD=X", "^TWII", "^TWOII", "^GSPC", "^IXIC", "^DJI", "^VIX"]
 NAMES = {
     "TWD=X": "美元／新台幣 USD/TWD", "^TWII": "台灣加權指數", "^TWOII": "櫃買指數",
-    "^GSPC": "標普 500", "^IXIC": "那斯達克綜合", "^DJI": "道瓊工業", "^SOX": "費城半導體",
+    "^GSPC": "標普 500", "^IXIC": "那斯達克綜合", "^DJI": "道瓊工業", "^SOX": "費城半導體", "^VIX": "VIX 恐慌指數",
 }
 SYMBOL_RE = re.compile(r"^[\^A-Za-z0-9.=\-]{1,15}$")   # 白名單,避免亂塞網址
 _cache, _lock = {}, threading.Lock()
