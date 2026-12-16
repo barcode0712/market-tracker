@@ -22,14 +22,22 @@ h1{font-size:20px;margin:0}.sub{color:var(--sub);font-size:13px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin-top:14px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;position:relative}
 .card.hero{grid-column:1/-1;border-color:var(--accent);display:grid;grid-template-columns:1fr minmax(180px,1fr);gap:16px;align-items:center}
-.name{font-size:14px;color:var(--sub)}.price{font-size:28px;font-weight:700;margin:6px 0 2px;font-variant-numeric:tabular-nums}
+.name{font-size:14px;color:var(--sub);padding-right:26px}.price{font-size:28px;font-weight:700;margin:6px 0 2px;font-variant-numeric:tabular-nums}
 .hero .price{font-size:44px}.chg{font-size:14px;font-variant-numeric:tabular-nums}.t{font-size:12px;color:var(--sub);margin-top:6px}
 .up{color:var(--up)}.down{color:var(--down)}.flat{color:var(--sub)}
 svg{width:100%;height:56px;display:block;margin-top:8px}.hero svg{height:90px;margin:0}
-.x{position:absolute;top:8px;right:10px;border:0;background:none;color:var(--sub);cursor:pointer;font-size:16px}
-form{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}
-input,button{font:inherit;font-size:14px;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}
-button.p{background:var(--accent);border-color:var(--accent);color:#fff;cursor:pointer}
+.x{position:absolute;top:6px;right:8px;width:30px;height:30px;border:0;border-radius:50%;background:none;color:var(--sub);cursor:pointer;font-size:16px;line-height:30px;padding:0}
+.x:hover{background:var(--line);color:var(--up)}
+.bar{margin-top:18px;position:relative;max-width:520px}
+input,button,select{font:inherit;font-size:14px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+#q{width:100%;box-sizing:border-box}
+#dd{position:absolute;left:0;right:0;top:100%;margin:4px 0 0;padding:4px;list-style:none;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:20;max-height:320px;overflow:auto}
+#dd li{display:flex;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
+#dd li:hover,#dd li.on{background:var(--line)}
+#dd .s{font-weight:600}#dd .m{color:var(--sub);font-size:12px;margin-top:2px}
+#dd .added{color:var(--sub);font-size:12px;white-space:nowrap;align-self:center}
+#dd .empty{color:var(--sub);cursor:default}
+.link{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;font-size:13px}
 #err{color:var(--up);font-size:13px;margin-top:10px}
 @media(max-width:560px){.card.hero{grid-template-columns:1fr}}
 </style>
@@ -37,19 +45,30 @@ button.p{background:var(--accent);border-color:var(--accent);color:#fff;cursor:p
 <body><main>
 <header><div><h1>📈 台美股與美元匯率即時追蹤</h1><div class="sub" id="upd">載入中…</div></div>
 <div class="sub">每 <select id="iv"><option value="5000">5 秒</option><option value="10000" selected>10 秒</option><option value="30000">30 秒</option><option value="60000">1 分鐘</option></select> 自動更新</div></header>
+
+<div class="bar">
+  <input id="q" type="search" autocomplete="off" placeholder="搜尋並新增標的:輸入代號或名稱,例如 台積電、2330、NVDA">
+  <ul id="dd" hidden></ul>
+</div>
+<div class="sub" style="margin-top:8px">點 ✕ 可移除卡片。<button class="link" id="reset">還原預設清單</button></div>
+
 <div class="grid" id="grid"></div>
-<form id="f"><input id="sym" placeholder="新增標的,例如 2330.TW、AAPL、^SOX" size="30"><button class="p">新增</button></form>
-<div class="sub" style="margin-top:8px">代號格式:台股上市 <code>2330.TW</code>、上櫃 <code>6488.TWO</code>、美股 <code>NVDA</code>、指數 <code>^SOX</code>。台股慣例:紅漲綠跌。</div>
 <div id="err"></div>
 </main>
 <script>
 const BASE=["TWD=X","^TWII","^TWOII","^GSPC","^IXIC","^DJI","^VIX"];
-const SK="mkt-custom-v1",QK="mkt-quotes-v1";
-let custom=[];try{custom=JSON.parse(localStorage.getItem(SK)||"[]")}catch(e){}
-let timer=null;
+const WK="mkt-watch-v2",QK="mkt-quotes-v1";
+let watch=null;
+try{watch=JSON.parse(localStorage.getItem(WK)||"null")}catch(e){}
+if(!Array.isArray(watch)){            // 第一次進入 v2:預設清單 + 舊版自訂標的
+  let old=[];try{old=JSON.parse(localStorage.getItem("mkt-custom-v1")||"[]")}catch(e){}
+  watch=[...BASE,...old.filter(s=>!BASE.includes(s))];
+}
+let timer=null,seq=0;
 const $=id=>document.getElementById(id);
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const fmt=(n,d)=>n==null?"—":n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+const persist=()=>{try{localStorage.setItem(WK,JSON.stringify(watch))}catch(e){}};
 
 function spark(vals,up){
   const s=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -67,52 +86,91 @@ function card(q,hero){
   const c=el("div","card"+(hero?" hero":""));
   const left=el("div");
   left.append(el("div","name",q.name+(q.name!==q.symbol?`(${q.symbol})`:"")));
-  if(q.error&&q.price==null){left.append(el("div","chg flat","暫時抓不到:"+q.error));c.append(left);return c}
+  const b=el("button","x","✕");b.title="移除";b.setAttribute("aria-label","移除 "+q.symbol);
+  b.onclick=()=>{watch=watch.filter(s=>s!==q.symbol);persist();load()};
+  if(q.error&&q.price==null){left.append(el("div","chg flat","暫時抓不到:"+q.error));c.append(left,b);return c}
   const dp=q.symbol==="TWD=X"?3:2;
   const cls=!q.change?"flat":q.change>0?"up":"down";
   left.append(el("div","price",fmt(q.price,dp)));
   left.append(el("div","chg "+cls,`${q.change>0?"▲":q.change<0?"▼":"–"} ${fmt(Math.abs(q.change),dp)}(${fmt(Math.abs(q.pct),2)}%)`));
   left.append(el("div","t",q.time?"報價時間 "+new Date(q.time*1000).toLocaleString("zh-TW",{hour12:false}):""));
-  c.append(left);
-  c.append(spark(q.spark||[],q.change==null?null:q.change>=0));
-  if(custom.includes(q.symbol)){
-    const b=el("button","x","✕");b.title="移除";
-    b.onclick=()=>{custom=custom.filter(s=>s!==q.symbol);persist();load()};c.append(b);
-  }
+  c.append(left,spark(q.spark||[],q.change==null?null:q.change>=0),b);
   return c;
 }
-function persist(){try{localStorage.setItem(SK,JSON.stringify(custom))}catch(e){}}
+function draw(d){
+  const g=$("grid");g.textContent="";
+  const by={};d.quotes.forEach(q=>by[q.symbol]=q);
+  const list=watch.map(s=>by[s]).filter(Boolean);
+  if(!list.length){g.append(el("div","sub","清單是空的,請用上方搜尋框新增標的,或按「還原預設清單」。"));return}
+  list.forEach(q=>g.append(card(q,q.symbol==="TWD=X")));
+}
 async function load(){
-  const syms=[...BASE,...custom];
+  if(!watch.length){draw({quotes:[]});return}
   try{
-    const r=await fetch("/api/quotes?symbols="+encodeURIComponent(syms.join(",")));
+    const r=await fetch("/api/quotes?symbols="+encodeURIComponent(watch.join(",")));
     const d=await r.json();
     try{localStorage.setItem(QK,JSON.stringify({d,at:Date.now()}))}catch(e){}
     draw(d);
     $("upd").textContent="最後更新 "+new Date().toLocaleTimeString("zh-TW",{hour12:false});
     $("err").textContent="";
-  }catch(e){
-    $("err").textContent="目前離線或連不到後端,顯示的是上次的資料。";
-  }
-}
-function draw(d){
-  {
-    const g=$("grid");g.textContent="";
-    d.quotes.forEach(q=>g.append(card(q,q.symbol==="TWD=X")));
-  }
+  }catch(e){$("err").textContent="目前離線或連不到後端,顯示的是上次的資料。"}
 }
 (function showCached(){
   try{const c=JSON.parse(localStorage.getItem(QK)||"null");
     if(c){draw(c.d);$("upd").textContent="上次資料 "+new Date(c.at).toLocaleString("zh-TW",{hour12:false})+"(更新中…)"}}catch(e){}
 })();
-if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
+
+/* 搜尋選單 */
+const dd=$("dd"),qi=$("q");let results=[],cur=-1,deb=null;
+function closeDd(){dd.hidden=true;cur=-1}
+function addSym(s){
+  if(!watch.includes(s)){watch.push(s);persist();load()}
+  qi.value="";closeDd();
+}
+function showDd(list,msg){
+  results=list;cur=-1;dd.textContent="";
+  if(msg){dd.append(el("li","empty",msg))}
+  list.forEach((x,i)=>{
+    const li=document.createElement("li");
+    const l=el("div");l.append(el("div","s",x.symbol),el("div","m",`${x.name}${x.exch?" · "+x.exch:""}`));
+    li.append(l);
+    if(watch.includes(x.symbol))li.append(el("span","added","已加入"));
+    li.onmousedown=e=>{e.preventDefault();addSym(x.symbol)};
+    dd.append(li);
+  });
+  dd.hidden=false;
+}
+qi.addEventListener("input",()=>{
+  clearTimeout(deb);const v=qi.value.trim();
+  if(!v){closeDd();return}
+  deb=setTimeout(async()=>{
+    const my=++seq;
+    try{
+      const r=await fetch("/api/search?q="+encodeURIComponent(v));
+      const d=await r.json();
+      if(my!==seq)return;
+      showDd(d.results,d.results.length?null:"找不到符合的標的");
+    }catch(e){if(my===seq)showDd([],"搜尋失敗,請稍後再試")}
+  },300);
+});
+qi.addEventListener("keydown",e=>{
+  const items=[...dd.querySelectorAll("li:not(.empty)")];
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+    if(!items.length)return;e.preventDefault();
+    cur=(cur+(e.key==="ArrowDown"?1:-1)+items.length)%items.length;
+    items.forEach((li,i)=>li.classList.toggle("on",i===cur));
+  }else if(e.key==="Enter"){
+    e.preventDefault();
+    const t=results[cur>=0?cur:0];
+    if(t)addSym(t.symbol);
+    else if(/^[\^A-Za-z0-9.=\-]{1,15}$/.test(qi.value.trim()))addSym(qi.value.trim().toUpperCase());
+  }else if(e.key==="Escape")closeDd();
+});
+qi.addEventListener("blur",()=>setTimeout(closeDd,100));
+
+$("reset").onclick=()=>{if(confirm("要還原成預設清單嗎?你新增的標的會被移除。")){watch=[...BASE];persist();load()}};
 function schedule(){clearInterval(timer);timer=setInterval(load,Number($("iv").value))}
 $("iv").onchange=schedule;
-$("f").onsubmit=e=>{
-  e.preventDefault();
-  const s=$("sym").value.trim().toUpperCase();
-  if(/^[\^A-Z0-9.=\-]{1,15}$/.test(s)&&!BASE.includes(s)&&!custom.includes(s)){custom.push(s);persist();load()}
-  $("sym").value="";
-};
+if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 load();schedule();
 </script></body></html>

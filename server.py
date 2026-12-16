@@ -57,6 +57,31 @@ def fetch_one(sym):
         _cache[sym] = (now, out)
     return out
 
+_scache = {}
+def search_symbols(q):
+    """標的搜尋(代號或名稱,支援中文),結果快取 60 秒。"""
+    key, now = q.lower(), time.time()
+    with _lock:
+        hit = _scache.get(key)
+        if hit and now - hit[0] < 60:
+            return hit[1]
+    url = "https://query1.finance.yahoo.com/v1/finance/search?" + urllib.parse.urlencode(
+        {"q": q, "quotesCount": 8, "newsCount": 0, "lang": "zh-Hant-TW", "region": "TW"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    out = []
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            for x in json.load(r).get("quotes", []):
+                sym = x.get("symbol", "")
+                if SYMBOL_RE.match(sym) and x.get("quoteType") in ("EQUITY", "ETF", "INDEX", "CURRENCY", "MUTUALFUND", "CRYPTOCURRENCY", "FUTURE"):
+                    out.append({"symbol": sym, "name": x.get("shortname") or x.get("longname") or sym,
+                                "exch": x.get("exchDisp") or "", "type": x.get("quoteType")})
+    except Exception:
+        return []
+    with _lock:
+        _scache[key] = (now, out)
+    return out
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype):
         self.send_response(code)
@@ -74,6 +99,10 @@ class Handler(BaseHTTPRequestHandler):
             with ThreadPoolExecutor(max_workers=8) as ex:
                 data = list(ex.map(fetch_one, syms))
             self._send(200, json.dumps({"quotes": data, "server_time": int(time.time())}).encode(), "application/json")
+        elif u.path == "/api/search":
+            q = urllib.parse.parse_qs(u.query).get("q", [""])[0].strip()[:30]
+            res = search_symbols(q) if q else []
+            self._send(200, json.dumps({"results": res}).encode(), "application/json")
         elif u.path in STATIC:
             f, ct = STATIC[u.path]
             self._send(200, (ROOT / f).read_bytes(), ct)
