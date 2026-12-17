@@ -1,4 +1,0 @@
-flask
-gunicorn
-line-bot-sdk
-yfinance
