@@ -2,3 +2,5 @@ flask
 gunicorn
 line-bot-sdk
 yfinance
+mplfinance
+matplotlib
