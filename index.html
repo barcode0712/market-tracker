@@ -39,6 +39,25 @@ input,button,select{font:inherit;font-size:14px;padding:9px 12px;border-radius:8
 #dd .empty{color:var(--sub);cursor:default}
 .link{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;font-size:13px}
 #err{color:var(--up);font-size:13px;margin-top:10px}
+
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:50;display:flex;align-items:center;justify-content:center}
+#modal[hidden]{display:none}
+.mbox{background:var(--card);color:var(--text);width:100%;max-width:1040px;height:min(760px,94vh);border-radius:14px;display:flex;flex-direction:column;padding:14px 16px calc(12px + env(safe-area-inset-bottom,0px));box-sizing:border-box;border:1px solid var(--line)}
+@media(max-width:700px){#modal{align-items:stretch}.mbox{height:100%;max-width:none;border-radius:0;padding-top:calc(12px + env(safe-area-inset-top,0px))}}
+.mh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.mh .tt{font-size:15px;color:var(--sub)}.mh .pp{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+.mh .cc{font-size:14px;margin-left:8px;font-weight:500}
+.mclose{width:36px;height:36px;border-radius:50%;padding:0;font-size:18px;cursor:pointer}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 6px;align-items:center}
+.tab{padding:6px 12px;font-size:13px;border-radius:16px;cursor:pointer}
+.tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#latest{margin-left:auto;font-size:13px;padding:6px 12px;border-radius:16px;cursor:pointer}
+#info{font-size:12px;color:var(--sub);min-height:18px;font-variant-numeric:tabular-nums;display:flex;flex-wrap:wrap;gap:4px 12px}
+#info b{color:var(--text);font-weight:600}
+.cwrap{position:relative;flex:1;min-height:240px;margin-top:6px}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;user-select:none}
+.hint{font-size:12px;color:var(--sub);margin-top:6px;text-align:center}
+.card{cursor:pointer}
 @media(max-width:560px){.card.hero{grid-template-columns:1fr}}
 </style>
 </head>
@@ -55,6 +74,16 @@ input,button,select{font:inherit;font-size:14px;padding:9px 12px;border-radius:8
 <div class="grid" id="grid"></div>
 <div id="err"></div>
 </main>
+<div id="modal" hidden>
+ <div class="mbox" role="dialog" aria-label="K線圖">
+  <div class="mh"><div><div class="tt" id="mt"></div><div><span class="pp" id="mp"></span><span class="cc" id="mc"></span></div></div>
+   <button class="mclose" id="mx" aria-label="關閉">✕</button></div>
+  <div class="tabs" id="tabs"><button id="latest" hidden>回到最新 »</button></div>
+  <div id="info"></div>
+  <div class="cwrap" id="cw"><canvas id="cv"></canvas></div>
+  <div class="hint">左右拖曳看歷史 · 滾輪或雙指縮放 · 點選或滑過 K 棒看數值 · 紅漲綠跌</div>
+ </div>
+</div>
 <script>
 const BASE=["TWD=X","^TWII","^TWOII","^GSPC","^IXIC","^DJI","^VIX"];
 const WK="mkt-watch-v2",QK="mkt-quotes-v1";
@@ -64,7 +93,7 @@ if(!Array.isArray(watch)){            // 第一次進入 v2:預設清單 + 舊�
   let old=[];try{old=JSON.parse(localStorage.getItem("mkt-custom-v1")||"[]")}catch(e){}
   watch=[...BASE,...old.filter(s=>!BASE.includes(s))];
 }
-let timer=null,seq=0;
+let timer=null,seq=0,lastBy={},ch=null;
 const $=id=>document.getElementById(id);
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const fmt=(n,d)=>n==null?"—":n.toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -84,6 +113,7 @@ function spark(vals,up){
 }
 function card(q,hero){
   const c=el("div","card"+(hero?" hero":""));
+  c.onclick=e=>{if(!e.target.closest(".x"))openChart(q)};
   const left=el("div");
   left.append(el("div","name",q.name+(q.name!==q.symbol?`(${q.symbol})`:"")));
   const b=el("button","x","✕");b.title="移除";b.setAttribute("aria-label","移除 "+q.symbol);
@@ -99,10 +129,11 @@ function card(q,hero){
 }
 function draw(d){
   const g=$("grid");g.textContent="";
-  const by={};d.quotes.forEach(q=>by[q.symbol]=q);
+  const by={};d.quotes.forEach(q=>by[q.symbol]=q);lastBy=by;
   const list=watch.map(s=>by[s]).filter(Boolean);
   if(!list.length){g.append(el("div","sub","清單是空的,請用上方搜尋框新增標的,或按「還原預設清單」。"));return}
   list.forEach(q=>g.append(card(q,q.symbol==="TWD=X")));
+  if(ch)updHead();
 }
 async function load(){
   if(!watch.length){draw({quotes:[]});return}
@@ -119,6 +150,210 @@ async function load(){
   try{const c=JSON.parse(localStorage.getItem(QK)||"null");
     if(c){draw(c.d);$("upd").textContent="上次資料 "+new Date(c.at).toLocaleString("zh-TW",{hour12:false})+"(更新中…)"}}catch(e){}
 })();
+
+/* ===== K 線圖 ===== */
+const PRESETS=[
+ {k:"1日",range:"5d",iv:"5m",days:1},{k:"5日",range:"1mo",iv:"15m",days:5},
+ {k:"1月",range:"2y",iv:"1d",bars:22},{k:"3月",range:"2y",iv:"1d",bars:66},
+ {k:"1年",range:"5y",iv:"1d",bars:252},{k:"5年",range:"10y",iv:"1wk",bars:260},
+ {k:"全部",range:"max",iv:"1mo",bars:0}];
+const modal=$("modal"),cv=$("cv"),cx=cv.getContext("2d"),cw=$("cw");
+const PAD={l:6,r:64,t:8,b:26};
+let raf=0,ptrs=new Map(),drag=null,pinch=null,moved=0;
+
+function openChart(q){
+  ch={q,pi:3,bars:[],off:0,start:0,count:60,hover:-1,hy:null,seq:0,msg:"載入中…",hasVol:false};
+  modal.hidden=false;document.body.style.overflow="hidden";
+  const t=$("tabs");[...t.querySelectorAll(".tab")].forEach(b=>b.remove());
+  PRESETS.forEach((p,i)=>{const b=el("button","tab",p.k);b.onclick=()=>{ch.pi=i;markTabs();loadChart(true)};t.insertBefore(b,$("latest"))});
+  markTabs();updHead();loadChart(true);schedRefresh();
+}
+function markTabs(){[...document.querySelectorAll("#tabs .tab")].forEach((b,i)=>b.classList.toggle("on",i===ch.pi))}
+function closeChart(){modal.hidden=true;document.body.style.overflow="";clearInterval(ch&&ch.timer);ch=null;ptrs.clear();drag=pinch=null}
+function schedRefresh(){clearInterval(ch.timer);ch.timer=setInterval(()=>{if(ch)loadChart(false)},20000)}
+function updHead(){
+  const q=lastBy[ch.q.symbol]||ch.q;
+  $("mt").textContent=q.name+(q.name!==q.symbol?`(${q.symbol})`:"");
+  const dp=q.symbol==="TWD=X"?3:2;
+  $("mp").textContent=fmt(q.price,dp);
+  const cls=!q.change?"flat":q.change>0?"up":"down";
+  const m=$("mc");m.className="cc "+cls;
+  m.textContent=q.change==null?"":`${q.change>0?"▲":q.change<0?"▼":"–"} ${fmt(Math.abs(q.change),dp)}(${fmt(Math.abs(q.pct),2)}%)`;
+}
+async function loadChart(reset){
+  const c=ch,p=PRESETS[c.pi],my=++c.seq;
+  if(reset){c.bars=[];c.msg="載入中…";request()}
+  try{
+    const r=await fetch(`/api/history?symbol=${encodeURIComponent(c.q.symbol)}&range=${p.range}&interval=${p.iv}`);
+    const d=await r.json();
+    if(ch!==c||my!==c.seq)return;
+    if(!d.bars||!d.bars.length){c.bars=[];c.msg=d.error?"抓不到歷史資料:"+d.error:"沒有資料";request();return}
+    const oldN=c.bars.length,atEnd=oldN&&c.start+c.count>=oldN-0.5;
+    c.bars=d.bars;c.off=d.gmtoffset||0;c.msg="";c.hasVol=d.bars.some(b=>b[5]>0);
+    if(reset||!oldN)initView();else if(atEnd)c.start+=c.bars.length-oldN;
+    request();
+  }catch(e){if(ch===c&&my===c.seq&&reset){c.msg="載入失敗,請稍後再試";request()}}
+}
+function dayKey(c,t){return Math.floor((t+c.off)/86400)}
+function initView(){
+  const c=ch,p=PRESETS[c.pi],n=c.bars.length;let cnt;
+  if(p.days){const keys=new Set();cnt=0;
+    for(let i=n-1;i>=0;i--){const k=dayKey(c,c.bars[i][0]);if(!keys.has(k)){if(keys.size>=p.days)break;keys.add(k)}cnt++}}
+  else cnt=p.bars||n;
+  cnt=Math.max(12,Math.min(cnt,n));
+  c.count=cnt*1.06;c.start=n-cnt;c.hover=-1;c.hy=null;
+}
+function clampView(){
+  const c=ch,n=c.bars.length;
+  c.count=Math.max(10,Math.min(c.count,Math.max(30,n*1.15)));
+  c.start=Math.max(-c.count*0.4,Math.min(c.start,n-c.count*0.4));
+}
+function request(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;if(ch)render()})}
+function niceStep(range,target){const raw=range/target,p=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/p;return(f<1.5?1:f<3?2:f<7?5:10)*p}
+function pad2(x){return String(x).padStart(2,"0")}
+function fmtDate(c,t,full){
+  const d=new Date((t+c.off)*1000),Y=d.getUTCFullYear(),M=pad2(d.getUTCMonth()+1),D=pad2(d.getUTCDate());
+  const iv=PRESETS[c.pi].iv,intra=iv.endsWith("m")&&iv!=="1mo"||iv==="1h";
+  if(intra)return full?`${Y}/${M}/${D} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`:`${M}/${D}`;
+  if(iv==="1mo")return `${Y}/${M}`;
+  return `${Y}/${M}/${D}`;
+}
+function fmtVol(v){return v>=1e8?(v/1e8).toFixed(2)+"億":v>=1e4?(v/1e4).toFixed(1)+"萬":String(v)}
+
+function render(){
+  const c=ch,dpr=window.devicePixelRatio||1,W=cw.clientWidth,H=cw.clientHeight;
+  if(!W||!H)return;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);
+  const cs=getComputedStyle(document.documentElement),UP=cs.getPropertyValue("--up").trim(),DN=cs.getPropertyValue("--down").trim(),
+        SUB=cs.getPropertyValue("--sub").trim(),LINE=cs.getPropertyValue("--line").trim(),TXT=cs.getPropertyValue("--text").trim(),ACC=cs.getPropertyValue("--accent").trim();
+  const n=c.bars.length;
+  cx.font="11px system-ui,-apple-system,sans-serif";cx.textBaseline="middle";
+  if(!n){cx.fillStyle=SUB;cx.textAlign="center";cx.font="14px system-ui,sans-serif";cx.fillText(c.msg||"沒有資料",W/2,H/2);$("info").textContent="";$("latest").hidden=true;return}
+  clampView();
+  const L=PAD.l,R=W-PAD.r,T=PAD.t,B=H-PAD.b,vh=c.hasVol?(B-T)*0.18:0,PB=B-vh-(vh?6:0);
+  const barW=(R-L)/c.count,xi=i=>L+(i-c.start+0.5)*barW;
+  const i0=Math.max(0,Math.floor(c.start)-1),i1=Math.min(n-1,Math.ceil(c.start+c.count));
+  let mn=Infinity,mx=-Infinity,vmax=0;
+  for(let i=i0;i<=i1;i++){const x=xi(i);if(x<L-barW||x>R+barW)continue;const b=c.bars[i];if(b[3]<mn)mn=b[3];if(b[2]>mx)mx=b[2];if(b[5]>vmax)vmax=b[5]}
+  if(!isFinite(mn)){mn=0;mx=1}
+  if(mx===mn){mx+=1;mn-=1}
+  const pd=(mx-mn)*0.08;mn-=pd;mx+=pd;
+  const yp=v=>T+(mx-v)/(mx-mn)*(PB-T),dec=/=X$/.test(c.q.symbol)?3:2,money=v=>v.toLocaleString("en-US",{minimumFractionDigits:dec,maximumFractionDigits:dec});
+  // 格線 + Y 軸
+  cx.lineWidth=1;cx.strokeStyle=LINE;cx.fillStyle=SUB;cx.textAlign="left";
+  const step=niceStep(mx-mn,5);
+  for(let v=Math.ceil(mn/step)*step;v<=mx;v+=step){const y=Math.round(yp(v))+0.5;cx.beginPath();cx.moveTo(L,y);cx.lineTo(R,y);cx.stroke();cx.fillText(money(v),R+6,y)}
+  // X 軸
+  const every=Math.max(1,Math.ceil(90/barW));cx.textAlign="center";
+  let prevDay=null;
+  for(let i=Math.ceil(i0/every)*every;i<=i1;i+=every){
+    const x=xi(i);if(x<L+20||x>R-20)continue;
+    const t=c.bars[i][0],iv=PRESETS[c.pi].iv,intra=(iv.endsWith("m")&&iv!=="1mo")||iv==="1h";
+    let lab;
+    if(intra){const dk=dayKey(c,t);const d=new Date((t+c.off)*1000);
+      lab=(dk!==prevDay)?fmtDate(c,t,false):`${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;prevDay=dk}
+    else lab=fmtDate(c,t,false);
+    cx.strokeStyle=LINE;cx.beginPath();cx.moveTo(Math.round(x)+0.5,T);cx.lineTo(Math.round(x)+0.5,B);cx.stroke();
+    cx.fillStyle=SUB;cx.fillText(lab,x,B+13);
+  }
+  cx.strokeStyle=LINE;cx.beginPath();cx.moveTo(L,B+0.5);cx.lineTo(R,B+0.5);cx.stroke();
+  // K 棒 + 成交量
+  cx.save();cx.beginPath();cx.rect(L,T,R-L,B-T);cx.clip();
+  const bw=Math.max(1,Math.floor(barW*0.7));
+  for(let i=i0;i<=i1;i++){
+    const b=c.bars[i],x=Math.round(xi(i)),up=b[4]>=b[1],col=up?UP:DN;
+    cx.strokeStyle=col;cx.fillStyle=col;cx.lineWidth=1;
+    cx.beginPath();cx.moveTo(x+0.5,yp(b[2]));cx.lineTo(x+0.5,yp(b[3]));cx.stroke();
+    const yo=yp(b[1]),yc=yp(b[4]),top=Math.min(yo,yc),h=Math.max(1,Math.abs(yo-yc));
+    cx.fillRect(Math.round(x-bw/2),top,bw,h);
+    if(vh&&vmax){cx.globalAlpha=0.35;const vhh=b[5]/vmax*vh;cx.fillRect(Math.round(x-bw/2),B-vhh,bw,vhh);cx.globalAlpha=1}
+  }
+  cx.restore();
+  // 最新價線
+  const last=c.bars[n-1],ly=yp(last[4]);
+  if(ly>T&&ly<PB){
+    const col=last[4]>=last[1]?UP:DN;cx.strokeStyle=col;cx.setLineDash([4,4]);cx.beginPath();cx.moveTo(L,ly);cx.lineTo(R,ly);cx.stroke();cx.setLineDash([]);
+    cx.fillStyle=col;cx.fillRect(R,ly-9,PAD.r-2,18);cx.fillStyle="#fff";cx.textAlign="left";cx.fillText(money(last[4]),R+4,ly);
+  }
+  // 十字線
+  if(c.hover>=0&&c.hover<n){
+    const b=c.bars[c.hover],x=Math.round(xi(c.hover))+0.5;
+    cx.strokeStyle=SUB;cx.setLineDash([3,3]);cx.beginPath();cx.moveTo(x,T);cx.lineTo(x,B);cx.stroke();
+    const hy=c.hy!=null?Math.max(T,Math.min(PB,c.hy)):yp(b[4]);
+    cx.beginPath();cx.moveTo(L,hy);cx.lineTo(R,hy);cx.stroke();cx.setLineDash([]);
+    cx.fillStyle=ACC;cx.fillRect(R,hy-9,PAD.r-2,18);cx.fillStyle="#fff";cx.textAlign="left";cx.fillText(money(mx-(hy-T)/(PB-T)*(mx-mn)),R+4,hy);
+    const dl=fmtDate(c,b[0],true),tw=cx.measureText(dl).width+12,tx=Math.max(L,Math.min(R-tw,x-tw/2));
+    cx.fillStyle=ACC;cx.fillRect(tx,B+3,tw,18);cx.fillStyle="#fff";cx.textAlign="center";cx.fillText(dl,tx+tw/2,B+12);
+  }
+  // 資訊列
+  const hi=c.hover>=0&&c.hover<n?c.hover:n-1,b=c.bars[hi],pc=hi>0?c.bars[hi-1][4]:b[1],chg=b[4]-pc,pct=chg/pc*100,inf=$("info");
+  inf.textContent="";
+  const add=(k,v,cls)=>{const s=el("span");s.append(k+" ");const bb=el("b",cls||"",v);s.append(bb);inf.append(s)};
+  const cc=chg>0?"up":chg<0?"down":"flat";
+  add("",fmtDate(c,b[0],true));add("開",money(b[1]));add("高",money(b[2]),"up");add("低",money(b[3]),"down");add("收",money(b[4]),cc);
+  add("漲跌",`${chg>=0?"+":""}${money(chg)}(${pct>=0?"+":""}${pct.toFixed(2)}%)`,cc);
+  if(c.hasVol)add("量",fmtVol(b[5]));
+  $("latest").hidden=!(c.start+c.count<n-1);
+}
+/* 互動:拖曳平移、滾輪/雙指縮放、十字線 */
+function geom(){const W=cw.clientWidth;return{L:PAD.l,R:W-PAD.r,barW:(W-PAD.r-PAD.l)/ch.count}}
+function zoomAt(x,factor){
+  const g=geom(),anchor=ch.start+(x-g.L)/g.barW;
+  ch.count*=factor;clampView();
+  const nb=(geom().R-g.L)/ch.count;ch.start=anchor-(x-g.L)/nb;
+}
+function posOf(e){const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}}
+function hoverAt(p){
+  const g=geom(),n=ch.bars.length;
+  ch.hover=Math.max(0,Math.min(n-1,Math.floor(ch.start+(p.x-g.L)/g.barW)));ch.hy=p.y;
+}
+cv.addEventListener("pointerdown",e=>{
+  if(!ch)return;cv.setPointerCapture(e.pointerId);const p=posOf(e);ptrs.set(e.pointerId,p);
+  if(ptrs.size===1){drag={x0:p.x,s0:ch.start};moved=0}
+  else if(ptrs.size===2){
+    const [a,b]=[...ptrs.values()],g=geom(),mid=(a.x+b.x)/2;
+    pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,c0:ch.count,anchor:ch.start+(mid-g.L)/g.barW};drag=null;
+  }
+});
+cv.addEventListener("pointermove",e=>{
+  if(!ch)return;const p=posOf(e);
+  if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,p);
+  if(ptrs.size===2&&pinch){
+    const [a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y)||1,mid=(a.x+b.x)/2,g=geom();
+    ch.count=pinch.c0*pinch.d0/d;clampView();
+    const nb=(geom().R-g.L)/ch.count;ch.start=pinch.anchor-(mid-g.L)/nb;ch.hover=-1;request();return;
+  }
+  if(ptrs.size===1&&drag){
+    const dx=p.x-drag.x0;moved=Math.max(moved,Math.abs(dx));
+    if(moved>5||e.pointerType==="mouse"){ch.start=drag.s0-dx/geom().barW;clampView();}
+    if(e.pointerType==="mouse")hoverAt(p);else ch.hover=-1;
+    request();return;
+  }
+  if(e.pointerType==="mouse"){hoverAt(p);request()}
+});
+function endPtr(e){
+  if(!ch)return;const p=posOf(e);
+  if(ptrs.size===1&&drag&&moved<=5&&e.pointerType!=="mouse"){ // 輕點:顯示/隱藏十字線
+    const wasOn=ch.hover>=0;if(wasOn)ch.hover=-1;else hoverAt(p);request();
+  }
+  ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=null;if(!ptrs.size)drag=null;
+  else if(ptrs.size===1){const q=[...ptrs.values()][0];drag={x0:q.x,s0:ch.start};moved=10}
+}
+cv.addEventListener("pointerup",endPtr);cv.addEventListener("pointercancel",endPtr);
+cv.addEventListener("pointerleave",e=>{if(ch&&e.pointerType==="mouse"&&!ptrs.size){ch.hover=-1;request()}});
+cv.addEventListener("wheel",e=>{
+  if(!ch)return;e.preventDefault();
+  if(Math.abs(e.deltaX)>Math.abs(e.deltaY)){ch.start+=e.deltaX/geom().barW;clampView()}
+  else zoomAt(posOf(e).x,Math.exp(e.deltaY*0.0015));
+  request();
+},{passive:false});
+$("latest").onclick=()=>{ch.start=ch.bars.length-ch.count*0.94;request()};
+$("mx").onclick=closeChart;
+modal.addEventListener("pointerdown",e=>{if(e.target===modal)closeChart()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ch)closeChart()});
+new ResizeObserver(()=>{if(ch)request()}).observe(cw);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(ch)request()});
 
 /* 搜尋選單 */
 const dd=$("dd"),qi=$("q");let results=[],cur=-1,deb=null;

@@ -57,6 +57,40 @@ def fetch_one(sym):
         _cache[sym] = (now, out)
     return out
 
+RANGES = {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "max"}
+INTERVALS = {"5m", "15m", "1h", "1d", "1wk", "1mo"}
+_hcache = {}
+def fetch_history(sym, rng, iv):
+    """回傳 K 線:bars = [[時間戳, 開, 高, 低, 收, 量], ...]"""
+    key, now = (sym, rng, iv), time.time()
+    ttl = 15 if iv in ("5m", "15m", "1h") else 300
+    with _lock:
+        hit = _hcache.get(key)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+    url = ("https://query1.finance.yahoo.com/v8/finance/chart/" + urllib.parse.quote(sym, safe="")
+           + f"?interval={iv}&range={rng}")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            res = json.load(r)["chart"]["result"][0]
+        ts, q = res.get("timestamp") or [], res["indicators"]["quote"][0]
+        vol = q.get("volume") or [0] * len(ts)
+        bars = []
+        for i, t in enumerate(ts):
+            o, h, l, c = q["open"][i], q["high"][i], q["low"][i], q["close"][i]
+            if None in (o, h, l, c):
+                continue
+            bars.append([t, round(o, 4), round(h, 4), round(l, 4), round(c, 4), vol[i] or 0])
+        out = {"symbol": sym, "interval": iv, "gmtoffset": res["meta"].get("gmtoffset", 0), "bars": bars}
+    except Exception as e:
+        if hit:
+            return hit[1]
+        return {"symbol": sym, "interval": iv, "gmtoffset": 0, "bars": [], "error": str(e)[:120]}
+    with _lock:
+        _hcache[key] = (now, out)
+    return out
+
 _scache = {}
 def search_symbols(q):
     """標的搜尋(代號或名稱,支援中文),結果快取 60 秒。"""
@@ -99,6 +133,14 @@ class Handler(BaseHTTPRequestHandler):
             with ThreadPoolExecutor(max_workers=8) as ex:
                 data = list(ex.map(fetch_one, syms))
             self._send(200, json.dumps({"quotes": data, "server_time": int(time.time())}).encode(), "application/json")
+        elif u.path == "/api/history":
+            qs = urllib.parse.parse_qs(u.query)
+            sym = qs.get("symbol", [""])[0]
+            rng, iv = qs.get("range", ["3mo"])[0], qs.get("interval", ["1d"])[0]
+            if not (SYMBOL_RE.match(sym) and rng in RANGES and iv in INTERVALS):
+                self._send(400, b'{"error":"bad params"}', "application/json")
+            else:
+                self._send(200, json.dumps(fetch_history(sym, rng, iv)).encode(), "application/json")
         elif u.path == "/api/search":
             q = urllib.parse.parse_qs(u.query).get("q", [""])[0].strip()[:30]
             res = search_symbols(q) if q else []
