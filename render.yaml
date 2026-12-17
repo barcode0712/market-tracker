@@ -3,9 +3,9 @@ services:
     name: market-tracker
     runtime: python
     plan: free
-    buildCommand: "echo no build needed"
-    startCommand: "python server.py"
-    healthCheckPath: /healthz
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "gunicorn app:app"
     envVars:
       - key: PYTHON_VERSION
-        value: "3.12.3"
+        value: "3.11.9"
+
