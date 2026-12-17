@@ -3,7 +3,7 @@
 執行:python server.py   然後開 http://localhost:8000
 資料來源:Yahoo Finance 非官方 chart 端點(個人使用,可能延遲且無保證)。
 """
-import json, os, re, time, threading, urllib.request, urllib.parse
+import http.cookiejar, json, os, re, time, threading, urllib.error, urllib.request, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -91,6 +91,76 @@ def fetch_history(sym, rng, iv):
         _hcache[key] = (now, out)
     return out
 
+# ---- 分析師目標價:quoteSummary 需要 cookie + crumb ----
+_sess = {"op": None, "crumb": None, "t": 0}
+def yahoo_session(force=False):
+    with _lock:
+        if not force and _sess["crumb"] and time.time() - _sess["t"] < 3600:
+            return _sess["op"], _sess["crumb"]
+    cj = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    op.addheaders = [("User-Agent", "Mozilla/5.0")]
+    try:
+        op.open("https://fc.yahoo.com", timeout=8)      # 回 404,但會設定 cookie
+    except Exception:
+        pass
+    crumb = op.open("https://query1.finance.yahoo.com/v1/test/getcrumb", timeout=8).read().decode().strip()
+    with _lock:
+        _sess.update(op=op, crumb=crumb, t=time.time())
+    return op, crumb
+
+def _v(x):
+    return x.get("raw") if isinstance(x, dict) else x
+
+_acache = {}
+def fetch_analyst(sym):
+    key, now = sym, time.time()
+    with _lock:
+        hit = _acache.get(key)
+        if hit and now - hit[0] < 600:
+            return hit[1]
+    out = {"symbol": sym, "available": False}
+    try:
+        data = None
+        for attempt in (1, 2):
+            op, crumb = yahoo_session(force=(attempt == 2))
+            url = ("https://query2.finance.yahoo.com/v10/finance/quoteSummary/" + urllib.parse.quote(sym, safe="")
+                   + "?modules=financialData,recommendationTrend,upgradeDowngradeHistory&crumb=" + urllib.parse.quote(crumb))
+            try:
+                data = json.load(op.open(url, timeout=10))
+                break
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403) and attempt == 1:
+                    continue
+                if e.code == 404:          # 指數、匯率等沒有分析師資料
+                    data = None
+                    break
+                raise
+        if data:
+            r = data["quoteSummary"]["result"][0]
+            fd = r.get("financialData") or {}
+            tr = ((r.get("recommendationTrend") or {}).get("trend") or [{}])[0]
+            hist = []
+            for h in ((r.get("upgradeDowngradeHistory") or {}).get("history") or [])[:20]:
+                hist.append({"t": _v(h.get("epochGradeDate")), "firm": h.get("firm"), "action": h.get("action"),
+                             "from": h.get("fromGrade"), "to": h.get("toGrade"),
+                             "pt": _v(h.get("currentPriceTarget")), "ptPrev": _v(h.get("priorPriceTarget")),
+                             "ptAction": h.get("priceTargetAction")})
+            target = {k: _v(fd.get(f)) for k, f in (("mean", "targetMeanPrice"), ("median", "targetMedianPrice"),
+                      ("high", "targetHighPrice"), ("low", "targetLowPrice"), ("n", "numberOfAnalystOpinions"))}
+            out = {"symbol": sym, "price": _v(fd.get("currentPrice")), "target": target,
+                   "rec": {"key": fd.get("recommendationKey"), "mean": _v(fd.get("recommendationMean"))},
+                   "trend": {k: tr.get(k) for k in ("strongBuy", "buy", "hold", "sell", "strongSell")},
+                   "history": hist}
+            out["available"] = bool(target["mean"] or hist or any((out["trend"] or {}).values()))
+    except Exception as e:
+        if hit:
+            return hit[1]
+        return {"symbol": sym, "available": False, "error": str(e)[:120]}
+    with _lock:
+        _acache[key] = (now, out)
+    return out
+
 _scache = {}
 def search_symbols(q):
     """標的搜尋(代號或名稱,支援中文),結果快取 60 秒。"""
@@ -141,6 +211,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, b'{"error":"bad params"}', "application/json")
             else:
                 self._send(200, json.dumps(fetch_history(sym, rng, iv)).encode(), "application/json")
+        elif u.path == "/api/analyst":
+            sym = urllib.parse.parse_qs(u.query).get("symbol", [""])[0]
+            if not SYMBOL_RE.match(sym):
+                self._send(400, b'{"error":"bad params"}', "application/json")
+            else:
+                self._send(200, json.dumps(fetch_analyst(sym)).encode(), "application/json")
         elif u.path == "/api/search":
             q = urllib.parse.parse_qs(u.query).get("q", [""])[0].strip()[:30]
             res = search_symbols(q) if q else []

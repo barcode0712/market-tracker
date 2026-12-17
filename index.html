@@ -58,6 +58,25 @@ input,button,select{font:inherit;font-size:14px;padding:9px 12px;border-radius:8
 #cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;user-select:none}
 .hint{font-size:12px;color:var(--sub);margin-top:6px;text-align:center}
 .card{cursor:pointer}
+.seg{display:flex;gap:6px;margin-top:10px}
+.kv{display:flex;flex-direction:column;flex:1;min-height:0}.kv[hidden]{display:none}
+.opts{display:flex;gap:16px;font-size:13px;margin:2px 0 4px;flex-wrap:wrap}.opts label{cursor:pointer;display:flex;align-items:center;gap:5px}
+.fnote{font-size:12px;color:var(--sub);line-height:1.5}.fnote:empty{display:none}
+#tview{flex:1;overflow:auto;margin-top:10px;font-size:14px}#tview[hidden]{display:none}
+.tsum{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.tbox{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.tbox .k{font-size:12px;color:var(--sub)}.tbox .v{font-size:20px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.tbox .d{font-size:12px;margin-top:2px}
+.rng{position:relative;height:6px;border-radius:3px;background:var(--line);margin:34px 8px 40px}
+.rng i{position:absolute;top:-5px;width:2px;height:16px;background:var(--sub)}
+.rng i span{position:absolute;left:50%;transform:translateX(-50%);font-size:11px;font-style:normal;white-space:nowrap;color:var(--sub)}
+.rng i.top span{bottom:20px}.rng i.bot span{top:20px}
+.rng i.m{background:#f59e0b}.rng i.p{background:var(--accent);width:3px}
+.recbar{display:flex;height:22px;border-radius:6px;overflow:hidden;margin-top:6px;font-size:12px;color:#fff}
+.recbar div{display:flex;align-items:center;justify-content:center;min-width:0}
+.tt2{font-size:13px;color:var(--sub);margin:16px 0 4px}
+table.at{width:100%;border-collapse:collapse;font-size:13px}table.at th,table.at td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+table.at th{color:var(--sub);font-weight:500;font-size:12px}
+.tscroll{overflow-x:auto}
 @media(max-width:560px){.card.hero{grid-template-columns:1fr}}
 </style>
 </head>
@@ -78,10 +97,16 @@ input,button,select{font:inherit;font-size:14px;padding:9px 12px;border-radius:8
  <div class="mbox" role="dialog" aria-label="K線圖">
   <div class="mh"><div><div class="tt" id="mt"></div><div><span class="pp" id="mp"></span><span class="cc" id="mc"></span></div></div>
    <button class="mclose" id="mx" aria-label="關閉">✕</button></div>
-  <div class="tabs" id="tabs"><button id="latest" hidden>回到最新 »</button></div>
-  <div id="info"></div>
-  <div class="cwrap" id="cw"><canvas id="cv"></canvas></div>
-  <div class="hint">左右拖曳看歷史 · 滾輪或雙指縮放 · 點選或滑過 K 棒看數值 · 紅漲綠跌</div>
+  <div class="seg"><button class="tab on" id="vK">K 線圖</button><button class="tab" id="vT">機構目標價</button></div>
+  <div id="kview" class="kv">
+   <div class="tabs" id="tabs"><button id="latest" hidden>回到最新 »</button></div>
+   <div class="opts"><label><input type="checkbox" id="oF"> 預測走勢</label><label><input type="checkbox" id="oT"> 目標價線</label></div>
+   <div class="fnote" id="fnote"></div>
+   <div id="info"></div>
+   <div class="cwrap" id="cw"><canvas id="cv"></canvas></div>
+   <div class="hint">左右拖曳看歷史 · 滾輪或雙指縮放 · 點選或滑過 K 棒看數值 · 紅漲綠跌</div>
+  </div>
+  <div id="tview" hidden></div>
  </div>
 </div>
 <script>
@@ -162,11 +187,11 @@ const PAD={l:6,r:64,t:8,b:26};
 let raf=0,ptrs=new Map(),drag=null,pinch=null,moved=0;
 
 function openChart(q){
-  ch={q,pi:3,bars:[],off:0,start:0,count:60,hover:-1,hy:null,seq:0,msg:"載入中…",hasVol:false};
+  ch={q,pi:3,bars:[],off:0,start:0,count:60,hover:-1,hy:null,seq:0,msg:"載入中…",hasVol:false,optF:false,optT:false,fc:null,an:null,view:"k"};
   modal.hidden=false;document.body.style.overflow="hidden";
   const t=$("tabs");[...t.querySelectorAll(".tab")].forEach(b=>b.remove());
   PRESETS.forEach((p,i)=>{const b=el("button","tab",p.k);b.onclick=()=>{ch.pi=i;markTabs();loadChart(true)};t.insertBefore(b,$("latest"))});
-  markTabs();updHead();loadChart(true);schedRefresh();
+  markTabs();updHead();$("oF").checked=false;$("oT").checked=false;setView("k");loadChart(true);schedRefresh();loadAnalyst();
 }
 function markTabs(){[...document.querySelectorAll("#tabs .tab")].forEach((b,i)=>b.classList.toggle("on",i===ch.pi))}
 function closeChart(){modal.hidden=true;document.body.style.overflow="";clearInterval(ch&&ch.timer);ch=null;ptrs.clear();drag=pinch=null}
@@ -189,7 +214,7 @@ async function loadChart(reset){
     if(ch!==c||my!==c.seq)return;
     if(!d.bars||!d.bars.length){c.bars=[];c.msg=d.error?"抓不到歷史資料:"+d.error:"沒有資料";request();return}
     const oldN=c.bars.length,atEnd=oldN&&c.start+c.count>=oldN-0.5;
-    c.bars=d.bars;c.off=d.gmtoffset||0;c.msg="";c.hasVol=d.bars.some(b=>b[5]>0);
+    c.bars=d.bars;c.off=d.gmtoffset||0;c.msg="";c.hasVol=d.bars.some(b=>b[5]>0);calcForecast();
     if(reset||!oldN)initView();else if(atEnd)c.start+=c.bars.length-oldN;
     request();
   }catch(e){if(ch===c&&my===c.seq&&reset){c.msg="載入失敗,請稍後再試";request()}}
@@ -201,10 +226,10 @@ function initView(){
     for(let i=n-1;i>=0;i--){const k=dayKey(c,c.bars[i][0]);if(!keys.has(k)){if(keys.size>=p.days)break;keys.add(k)}cnt++}}
   else cnt=p.bars||n;
   cnt=Math.max(12,Math.min(cnt,n));
-  c.count=cnt*1.06;c.start=n-cnt;c.hover=-1;c.hy=null;
+  c.count=(cnt+(c.fc?c.fc.pts.length:0))*1.06;c.start=n-cnt;c.hover=-1;c.hy=null;
 }
 function clampView(){
-  const c=ch,n=c.bars.length;
+  const c=ch,n=c.bars.length+(c.fc?c.fc.pts.length:0);
   c.count=Math.max(10,Math.min(c.count,Math.max(30,n*1.15)));
   c.start=Math.max(-c.count*0.4,Math.min(c.start,n-c.count*0.4));
 }
@@ -233,9 +258,11 @@ function render(){
   clampView();
   const L=PAD.l,R=W-PAD.r,T=PAD.t,B=H-PAD.b,vh=c.hasVol?(B-T)*0.18:0,PB=B-vh-(vh?6:0);
   const barW=(R-L)/c.count,xi=i=>L+(i-c.start+0.5)*barW;
-  const i0=Math.max(0,Math.floor(c.start)-1),i1=Math.min(n-1,Math.ceil(c.start+c.count));
+  const i0=Math.max(0,Math.floor(c.start)-1),i1=Math.min(n-1,Math.ceil(c.start+c.count)),tot=n+(c.fc?c.fc.pts.length:0),i1t=Math.min(tot-1,Math.ceil(c.start+c.count));
   let mn=Infinity,mx=-Infinity,vmax=0;
   for(let i=i0;i<=i1;i++){const x=xi(i);if(x<L-barW||x>R+barW)continue;const b=c.bars[i];if(b[3]<mn)mn=b[3];if(b[2]>mx)mx=b[2];if(b[5]>vmax)vmax=b[5]}
+  if(c.fc)for(let k=0;k<c.fc.pts.length;k++){const x=xi(n+k);if(x<L-barW||x>R+barW)continue;mn=Math.min(mn,c.fc.pts[k].lo);mx=Math.max(mx,c.fc.pts[k].hi)}
+  if(c.optT&&c.an&&c.an.target)for(const v of [c.an.target.mean,c.an.target.high,c.an.target.low])if(v){mn=Math.min(mn,v);mx=Math.max(mx,v)}
   if(!isFinite(mn)){mn=0;mx=1}
   if(mx===mn){mx+=1;mn-=1}
   const pd=(mx-mn)*0.08;mn-=pd;mx+=pd;
@@ -247,9 +274,9 @@ function render(){
   // X 軸
   const every=Math.max(1,Math.ceil(90/barW));cx.textAlign="center";
   let prevDay=null;
-  for(let i=Math.ceil(i0/every)*every;i<=i1;i+=every){
+  for(let i=Math.ceil(i0/every)*every;i<=i1t;i+=every){
     const x=xi(i);if(x<L+20||x>R-20)continue;
-    const t=c.bars[i][0],iv=PRESETS[c.pi].iv,intra=(iv.endsWith("m")&&iv!=="1mo")||iv==="1h";
+    const t=timeAt(c,i),iv=PRESETS[c.pi].iv,intra=(iv.endsWith("m")&&iv!=="1mo")||iv==="1h";
     let lab;
     if(intra){const dk=dayKey(c,t);const d=new Date((t+c.off)*1000);
       lab=(dk!==prevDay)?fmtDate(c,t,false):`${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;prevDay=dk}
@@ -268,6 +295,20 @@ function render(){
     const yo=yp(b[1]),yc=yp(b[4]),top=Math.min(yo,yc),h=Math.max(1,Math.abs(yo-yc));
     cx.fillRect(Math.round(x-bw/2),top,bw,h);
     if(vh&&vmax){cx.globalAlpha=0.35;const vhh=b[5]/vmax*vh;cx.fillRect(Math.round(x-bw/2),B-vhh,bw,vhh);cx.globalAlpha=1}
+  }
+  if(c.fc){ // 預測走勢:中線 + 95% 區間
+    const pts=c.fc.pts,x0=xi(n-1),y0=yp(c.bars[n-1][4]);
+    cx.fillStyle=ACC;cx.globalAlpha=0.15;cx.beginPath();cx.moveTo(x0,y0);
+    pts.forEach((q,k)=>cx.lineTo(xi(n+k),yp(q.hi)));
+    for(let k=pts.length-1;k>=0;k--)cx.lineTo(xi(n+k),yp(pts[k].lo));
+    cx.closePath();cx.fill();cx.globalAlpha=1;
+    cx.strokeStyle=ACC;cx.lineWidth=1.5;cx.setLineDash([6,4]);cx.beginPath();cx.moveTo(x0,y0);
+    pts.forEach((q,k)=>cx.lineTo(xi(n+k),yp(q.mu)));cx.stroke();cx.setLineDash([]);cx.lineWidth=1;
+  }
+  if(c.optT&&c.an&&c.an.target){ // 分析師目標價線
+    [["高",c.an.target.high],["均",c.an.target.mean],["低",c.an.target.low]].forEach(([k,v])=>{
+      if(!v)return;const y=yp(v);cx.strokeStyle="#f59e0b";cx.setLineDash([2,4]);cx.beginPath();cx.moveTo(L,y);cx.lineTo(R,y);cx.stroke();cx.setLineDash([]);
+      cx.fillStyle="#f59e0b";cx.textAlign="left";cx.fillText(`目標價${k} ${money(v)}`,L+6,y-8)});
   }
   cx.restore();
   // 最新價線
@@ -295,6 +336,11 @@ function render(){
   add("漲跌",`${chg>=0?"+":""}${money(chg)}(${pct>=0?"+":""}${pct.toFixed(2)}%)`,cc);
   if(c.hasVol)add("量",fmtVol(b[5]));
   $("latest").hidden=!(c.start+c.count<n-1);
+  const fn=$("fnote");
+  if(c.optF&&!c.fc)fn.textContent=isIntra(PRESETS[c.pi].iv)?"日內週期不提供預測,請切到「1月」以上的區間。":"資料太少,無法預測。";
+  else if(c.fc){const f=c.fc,e=f.pts[f.pts.length-1];
+    fn.textContent=`預測走勢:以最近 ${f.L} 根 K 棒的對數價格做線性迴歸,外推 ${f.pts.length} 根(約至 ${fmtDate(c,timeAt(c,n+f.pts.length-1),false)}),中位數約 ${money(e.mu)},95% 區間 ${money(e.lo)}~${money(e.hi)}。趨勢解釋力 R²=${f.r2.toFixed(2)}。這只是依歷史價格的統計外推,不是預測保證,也不構成投資建議。`}
+  else fn.textContent="";
 }
 /* 互動:拖曳平移、滾輪/雙指縮放、十字線 */
 function geom(){const W=cw.clientWidth;return{L:PAD.l,R:W-PAD.r,barW:(W-PAD.r-PAD.l)/ch.count}}
@@ -355,6 +401,96 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ch)closeChart()});
 new ResizeObserver(()=>{if(ch)request()}).observe(cw);
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(ch)request()});
 
+/* ===== 預測走勢 / 機構目標價 ===== */
+const isIntra=iv=>iv.endsWith("m")||iv==="1h";
+function timeAt(c,i){
+  const n=c.bars.length;if(i<n)return c.bars[i][0];
+  let t=c.bars[n-1][0],k=i-n+1;const iv=PRESETS[c.pi].iv;
+  if(iv==="1wk")return t+k*604800;if(iv==="1mo")return t+k*2629800;
+  while(k>0){t+=86400;const wd=new Date((t+c.off)*1000).getUTCDay();if(wd!==0&&wd!==6)k--}
+  return t;
+}
+function calcForecast(){
+  const c=ch,p=PRESETS[c.pi],n=c.bars.length;c.fc=null;
+  if(!c.optF||n<15||isIntra(p.iv))return;
+  const L=Math.min(n,Math.max(30,Math.min(p.bars||n,260))),ys=[];
+  for(let i=n-L;i<n;i++)ys.push(Math.log(c.bars[i][4]));
+  const xm=(L-1)/2,ym=ys.reduce((a,b)=>a+b,0)/L;let sxx=0,sxy=0;
+  ys.forEach((y,i)=>{sxx+=(i-xm)**2;sxy+=(i-xm)*(y-ym)});
+  const b=sxy/sxx,a=ym-b*xm;let sse=0,sst=0;
+  ys.forEach((y,i)=>{const e=y-(a+b*i);sse+=e*e;sst+=(y-ym)**2});
+  const sd0=Math.sqrt(sse/Math.max(1,L-2)),r2=sst?1-sse/sst:0,H=Math.max(5,Math.min(120,Math.round(L*0.3))),pts=[];
+  for(let k=1;k<=H;k++){const x=L-1+k,mu=a+b*x,sd=sd0*Math.sqrt(1+1/L+(x-xm)**2/sxx);
+    pts.push({mu:Math.exp(mu),lo:Math.exp(mu-1.96*sd),hi:Math.exp(mu+1.96*sd)})}
+  c.fc={pts,L,r2,slope:b};
+}
+$("oF").onchange=e=>{const c=ch,old=c.fc?c.fc.pts.length:0;c.optF=e.target.checked;calcForecast();
+  const nw=c.fc?c.fc.pts.length:0;c.count=Math.max(10,c.count+(nw-old));request()};
+$("oT").onchange=e=>{ch.optT=e.target.checked;request()};
+async function loadAnalyst(){
+  const c=ch;
+  try{const r=await fetch("/api/analyst?symbol="+encodeURIComponent(c.q.symbol));const d=await r.json();
+    if(ch!==c)return;c.an=d;if(c.view==="t")buildT();request()}
+  catch(e){if(ch===c){c.an={available:false,error:"載入失敗"};if(c.view==="t")buildT()}}
+}
+function setView(v){
+  ch.view=v;$("kview").hidden=v!=="k";$("tview").hidden=v!=="t";
+  $("vK").classList.toggle("on",v==="k");$("vT").classList.toggle("on",v==="t");
+  if(v==="t")buildT();else request();
+}
+$("vK").onclick=()=>setView("k");$("vT").onclick=()=>setView("t");
+const GR={"Strong Buy":"強力買進","Buy":"買進","Outperform":"優於大盤","Overweight":"加碼","Positive":"正面","Market Perform":"與大盤同步","Sector Perform":"與類股同步","Peer Perform":"同業表現","Equal-Weight":"中立","Neutral":"中立","Hold":"持有","In-Line":"符合大盤","Underperform":"劣於大盤","Underweight":"減碼","Negative":"負面","Reduce":"減持","Sell":"賣出","Strong Sell":"強力賣出"};
+const AC={up:"升評",down:"降評",main:"維持",init:"首次評等",reit:"重申"};
+const PA={Raises:"調升",Lowers:"調降",Maintains:"維持",Announces:"首次發布",Reiterates:"重申",Upgrades:"升評",Downgrades:"降評"};
+const RK={strong_buy:"強力買進",buy:"買進",hold:"持有",underperform:"劣於大盤",sell:"賣出"};
+function buildT(){
+  const c=ch,tv=$("tview");tv.textContent="";const a=c.an;
+  if(!a){tv.append(el("div","sub","載入中…"));return}
+  const q=lastBy[c.q.symbol]||c.q,price=q.price,dp=c.q.symbol==="TWD=X"?3:2,m=v=>fmt(v,dp);
+  const tg=a.target||{};
+  if(!a.available||(!tg.mean&&!(a.history||[]).length)){
+    tv.append(el("div","sub","這個標的沒有分析師目標價資料。指數與匯率本來就沒有;部分台股、小型股也可能缺資料。"+(a.error?"("+a.error+")":"")));return}
+  if(tg.mean){
+    const box=(k,v,d,cls)=>{const b=el("div","tbox");b.append(el("div","k",k),el("div","v",v));if(d)b.append(el("div","d "+(cls||""),d));return b};
+    const pct=v=>price?`${v>=price?"+":""}${((v-price)/price*100).toFixed(1)}% vs 現價`:"";
+    const cl=v=>v>=price?"up":"down";
+    const g=el("div","tsum");
+    g.append(box("現價",m(price)),box("平均目標價",m(tg.mean),pct(tg.mean),cl(tg.mean)));
+    if(tg.high)g.append(box("最高目標價",m(tg.high),pct(tg.high),cl(tg.high)));
+    if(tg.low)g.append(box("最低目標價",m(tg.low),pct(tg.low),cl(tg.low)));
+    g.append(box("分析師人數",tg.n!=null?String(tg.n):"—",a.rec&&a.rec.key?"共識:"+(RK[a.rec.key]||a.rec.key):""));
+    tv.append(g);
+    if(tg.low&&tg.high&&price){
+      const lo=Math.min(tg.low,price),hi=Math.max(tg.high,price),sp=(hi-lo)||1,pos=v=>(8+(v-lo)/sp*84)+"%";
+      const r=el("div","rng"),mk=(v,cls,lab,where)=>{const i=el("i",cls+" "+where);i.style.left=pos(v);i.append(el("span",null,lab));r.append(i)};
+      mk(tg.low,"","低 "+m(tg.low),"bot");mk(tg.high,"","高 "+m(tg.high),"bot");
+      mk(tg.mean,"m","均 "+m(tg.mean),"top");mk(price,"p","現價 "+m(price),"bot");
+      tv.append(el("div","tt2","目標價區間(低 ~ 高)與現價位置"),r);
+    }
+  }
+  const tr=a.trend||{},tot=Object.values(tr).reduce((x,y)=>x+(y||0),0);
+  if(tot){
+    tv.append(el("div","tt2",`評等分布(共 ${tot} 家)`));
+    const bar=el("div","recbar");
+    [["strongBuy","強力買進","#b42318"],["buy","買進","#d92d20"],["hold","持有","#6b7280"],["sell","賣出","#12875a"],["strongSell","強力賣出","#0a5c3b"]].forEach(([k,lab,col])=>{
+      const v=tr[k]||0;if(!v)return;const d=el("div",null,`${lab} ${v}`);d.style.cssText=`flex:${v};background:${col}`;bar.append(d)});
+    tv.append(bar);
+  }
+  const hs=a.history||[];
+  if(hs.length){
+    tv.append(el("div","tt2","各機構近期評等與目標價"));
+    const w=el("div","tscroll"),t=el("table","at"),th=el("tr");
+    ["日期","機構","動作","評等","目標價"].forEach(x=>th.append(el("th",null,x)));t.append(th);
+    hs.forEach(h=>{
+      const tr2=el("tr"),gr=x=>x?(GR[x]||x):"—";
+      tr2.append(el("td",null,h.t?new Date(h.t*1000).toLocaleDateString("zh-TW"):"—"),el("td",null,h.firm||"—"),el("td",null,AC[h.action]||h.action||"—"));
+      tr2.append(el("td",null,h.from&&h.from!==h.to?`${gr(h.from)} → ${gr(h.to)}`:gr(h.to)));
+      let pt="—";if(h.pt){pt=h.ptPrev&&h.ptPrev!==h.pt?`${m(h.ptPrev)} → ${m(h.pt)}`:m(h.pt);if(h.ptAction&&PA[h.ptAction])pt+=`(${PA[h.ptAction]})`}
+      tr2.append(el("td",null,pt));t.append(tr2)});
+    w.append(t);tv.append(w);
+  }
+  tv.append(el("div","hint","資料來自 Yahoo Finance 彙整的分析師預估,可能延遲或不完整,僅供參考,不構成投資建議。"));
+}
 /* 搜尋選單 */
 const dd=$("dd"),qi=$("q");let results=[],cur=-1,deb=null;
 function closeDd(){dd.hidden=true;cur=-1}
